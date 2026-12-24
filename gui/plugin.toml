@@ -1,0 +1,9 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "antigravity-acp"
+name = "Antigravity ACP"
+version = "0.2.2"
+contract = "1.22"
+description = "Antigravity ACP status pill, quick controls popover, and /agy commands for OpenCode Desktop"
+entry = "init.js"
+capabilities = ["server-rpc"]
+license = "MIT"

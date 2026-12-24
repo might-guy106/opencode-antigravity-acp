@@ -56,7 +56,7 @@ This plugin follows the same official-harness architecture used by tools like **
 - **Explicit ACP `authenticate()` + oauth env scrub:** after `initialize`, the bridge calls official `authenticate` (`oauth-personal` by default, `gemini-api-key` when `GEMINI_API_KEY` is set, or `ANTIGRAVITY_ACP_AUTH_METHOD` override), ignoring benign already-authenticated errors. When spawning `agy acp` for `oauth-personal`, ambient `GEMINI_API_KEY` / `GOOGLE_API_KEY` / `GOOGLE_APPLICATION_CREDENTIALS` are scrubbed so stray keys never collide with the personal login (kept for `gemini-api-key` / `agent-platform`).
 - **Dynamic Live Model & Reasoning Effort Discovery:** Queries `agy acp` (`session/new` `configOptions` + `models.availableModels`), caches the catalog in OpenCode plugin storage (6h TTL, deduplicated across open workspaces), and exposes all models with their individual reasoning efforts (`low`, `medium`, `high`, `xhigh` where supported) without family-collapsing in OpenCode Desktop (`/agy-reload` busts stale language-model caches on reload).
 - **Zero Impact on Normal OpenCode Usage:** `McpRelayServer` (only used for Code Mode) and `agy acp` processes start lazily only when an `antigravity-acp/*` model is invoked. Normal OpenCode providers keep full Code Mode and prompt/response paths untouched.
-- **Native OpenCode Desktop Controls & Slash Commands:** Compact `ACP` composer popover for switching Approval Modes (`Auto`, `Accept edits`, `Ask`, `Plan`), ACP modes (`+ Code Mode` vs `Pure ACP`), or refreshing models (`/agy-reload`). `/agy-reset` stays available as a background slash command. Selecting an Antigravity model pre-warms `agy acp` in the background, so the status pill moves `Standby` → `Starting...` → `Connected` before you even send the first message.
+- **Native OpenCode Desktop Controls & Slash Commands:** A Psychoscript GUI plugin (contract 1.22, `gui/plugin.toml` — no build step) renders a compact `ACP` composer pill with live status (`Standby`, `Starting...`, `Connected`, `Running`, `Error`, `Cooldown`) and a popover for switching Approval Modes (`Auto`, `Accept edits`, `Ask`, `Plan`), ACP modes (`+ Code Mode` vs `Pure ACP`), reloading models, and resetting the session. `/agy-reset` and `/agy-reload` are also available as background slash commands. Selecting an Antigravity model pre-warms `agy acp` in the background (non-ACP models never trigger a warm), so the pill moves `Standby` → `Starting...` → `Connected` before you even send the first message.
 
 ---
 
@@ -74,13 +74,13 @@ This plugin follows the same official-harness architecture used by tools like **
 
 - **Not zero-risk:** Every request runs against your real Antigravity account and shares your Antigravity usage quota. Upstream terms of service, rate limits, or `agy acp` flags can change at Google's discretion.
 - **Local CLI requirement:** Requires `agy` installed and authenticated on your machine.
-- **GUI surface stability:** The Desktop popover uses OpenCode v2's `gui-experimental` API (`@opencode/plugin/gui`), which is marked experimental by OpenCode and may evolve in future OpenCode releases.
+- **GUI surface stability:** The Desktop pill & popover are a Psychoscript plugin targeting the `gui-experimental` plugin contract (`1.22`), which OpenCode marks experimental and may evolve in future OpenCode releases. OpenCode Desktop rejects the legacy `.cjs` GUI bundle; there is no fallback to older OpenCode/Electron hosts.
 
 ---
 
 ## Prerequisites
 
-1. **OpenCode** `>= 2.3.2`
+1. **OpenCode** `>= 2.6.7` (OpenCode Desktop renders the GUI pill & popover; the backend plugin, RPC controls and slash commands also work in the CLI)
 2. **Antigravity CLI (`agy`)** installed and signed in (`agy --version` should work)
    - If OpenCode Desktop launches from a GUI menu without `~/.local/bin` or `/opt/homebrew/bin` in `PATH`, the plugin automatically probes common install paths and also supports setting `AGY_BIN=/path/to/agy`.
 
@@ -99,7 +99,7 @@ opencode service restart
 
 ### Option 2: Clone into OpenCode's Auto-Discovered Plugin Folder
 
-OpenCode v2 automatically discovers local plugins placed under `~/.config/opencode/plugins/` (no build step required — the compiled `dist/gui-experimental.cjs` bundle is included):
+OpenCode v2 automatically discovers local plugins placed under `~/.config/opencode/plugins/`. The Desktop GUI ships as a Psychoscript plugin (`gui/plugin.toml` + CommonJS `gui/*.js`, contract 1.22) that OpenCode Desktop 2.6+ loads directly — no build step, no legacy `.cjs` bundle:
 
 ```bash
 git clone https://github.com/system1970/opencode-antigravity-acp ~/.config/opencode/plugins/opencode-antigravity-acp
@@ -112,7 +112,7 @@ After restarting the OpenCode service, press `Ctrl+R` in OpenCode Desktop (if al
 
 ## Controls & Slash Commands
 
-When an **Antigravity (ACP)** model is active, an **`ACP`** pill appears above the composer:
+When an **Antigravity (ACP)** model is active, an **`ACP`** pill appears above the composer. It shows the live session status (`Standby`, `Starting...`, `Connected`, `Running`, `Error`, or `Cooldown` with a live countdown) next to the active approval mode, and opens a popover with:
 
 - **Approval mode:**
   - `Auto` — Approves edits and shell commands automatically.
@@ -122,9 +122,22 @@ When an **Antigravity (ACP)** model is active, an **`ACP`** pill appears above t
 - **Tool bridge:**
   - `+ Code Mode` *(default)* — Attaches only the single `oc` Code Mode MCP server *(reconnects automatically with conversation preserved; no tool schemas injected)*.
   - `Pure ACP` — `mcpServers: []`, zero bridged MCPs, 100% native `agy acp`.
-- **Actions & Slash commands:**
+- **Actions:** reload the live model catalog from `agy acp`, or dispose and reset the ACP session.
+- **Slash commands** (also in the Command Palette):
   - `/agy-reset` — Disposes and resets the active Antigravity ACP session for the current session (background command).
   - `/agy-reload` — Forces live model & reasoning-effort discovery from `agy acp` and reloads providers.
+
+### Shared composer row with the AI Usage plugin
+
+If the user's AI Usage GUI plugin exposes its optional `ai-usage.composer-accessory` contract, this plugin owns
+a single row directly above the composer — the ACP pill left, the AI Usage pill right — and AI Usage hides its
+own slot while the `antigravity-acp.composer-row` host provided here is active (version 1). The pills never
+stack, and each side falls back standalone when the other is absent, disabled, reloading, or provides a
+different version: ACP-only renders left-aligned, AI-only (including on non-ACP models, where the ACP pill
+hides) renders right-aligned, and the row disappears entirely when neither pill applies. The AI pill press
+calls the accessory's `open` closure in the AI Usage plugin's own VM — it passes no state and makes no ACP
+RPC — and re-reads the proxy at press time, so an AI Usage reload or disable can never misfire.
+
 
 ---
 
@@ -182,8 +195,9 @@ Set these in the environment of the process that loads the plugin.
 bun install
 bun run typecheck
 bun test
-bun run build
 ```
+
+`bun run typecheck` covers both projects: the backend (`src/`, plain `tsc`) and the Psychoscript GUI (`gui/*.js`, checked against the `@opencode/plugin/gui-experimental` contract types). The GUI needs no build step.
 
 ## Contributing & Security
 
